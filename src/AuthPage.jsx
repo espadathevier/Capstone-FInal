@@ -2,17 +2,21 @@ import React, { useState } from 'react';
 // These are the icons needed for William's design layout
 import { BrainCircuit, Mail, LockKeyhole, ArrowRight, Dumbbell } from 'lucide-react';
 
-function AuthPage({ onShowHome }) {
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+function AuthPage({ onAuthenticated }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isRegistering, setIsRegistering] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleFormSubmit = async (event) => {
     event.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
+    setIsSubmitting(true);
 
     const formData = new FormData();
     formData.append('username', email); // Maps frontend email to FastAPI's required username slot
@@ -21,7 +25,7 @@ function AuthPage({ onShowHome }) {
     const endpoint = isRegistering ? 'register' : 'login';
 
     try {
-      const response = await fetch(`http://localhost:8000/${endpoint}`, {
+      const response = await fetch(`${API_BASE}/${endpoint}`, {
         method: 'POST',
         body: formData,
       });
@@ -34,14 +38,16 @@ function AuthPage({ onShowHome }) {
           setIsRegistering(false);
           setPassword('');
         } else {
-          localStorage.setItem('userToken', data.access_token);
-          onShowHome(); // Tells App.jsx to switch to the home view
+          await onAuthenticated(data.access_token);
         }
       } else {
         setErrorMessage(data.detail || 'An error occurred. Please try again.');
       }
     } catch (error) {
-      setErrorMessage('Cannot reach backend server. Is Uvicorn running on port 8000?');
+      setErrorMessage('We could not sign you in. Please try again.');
+    }
+    finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -93,21 +99,9 @@ function AuthPage({ onShowHome }) {
           </span>
         </label>
 
-        {!isRegistering && (
-          <div className="loginOptions">
-            <label className="rememberChoice"><input type="checkbox" /><span>Remember me</span></label>
-            <button className="textButton" type="button">Forgot password</button>
-          </div>
-        )}
-
-        <button className="primaryBtn loginSubmit" type="submit">
-          <span>{isRegistering ? 'Sign Up' : 'Sign In'}</span>
+       <button className="primaryBtn loginSubmit" type="submit" disabled={isSubmitting}>
+          <span>{isSubmitting ? 'Please wait...' : isRegistering ? 'Sign Up' : 'Sign In'}</span>
           <ArrowRight size={18} />
-        </button>
-
-        <button className="secondaryBtn demoButton" type="button" onClick={onShowHome}>
-          <Dumbbell size={18} />
-          <span>View demo dashboard</span>
         </button>
 
         <p className="signupPrompt">

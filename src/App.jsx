@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AuthPage from "./AuthPage";
 import ProfilePage from "./ProfilePage";
 import NutritionPage from "./NutritionPage";
@@ -12,6 +12,7 @@ import {
   Dumbbell,
   LockKeyhole,
   Mail,
+  LogOut,
   Play,
   ShieldCheck,
   SlidersHorizontal,
@@ -38,15 +39,54 @@ const goals = [
   ["Sleep score", "78", "recovery"],
 ];
 
-function Header({ activeView, onShowHome, onShowLogin, onShowProfile, onShowNutrition, onShowWorkouts2 }) {
-  return (
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+
+function getDisplayName(user) {
+  const displayName = user?.display_name?.trim();
+  return displayName || user?.email?.split("@")[0] || "Member";
+}
+
+function getInitials(user) {
+  return getDisplayName(user)
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("");
+}
+
+async function fetchProfile(token) {
+  const response = await fetch(`${API_BASE}/profile`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (!response.ok) {
+    const error = new Error("We couldn't verify your account. Please sign in again.");
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.json();
+}
+
+function Header({  
+  activeView,
+  isAuthenticated,
+  user,
+  onShowHome,
+  onShowLogin,
+  onShowProfile,
+  onShowNutrition,
+  onShowWorkouts2,
+  onSignOut, 
+}) {
+    return (
     <header className="topbar">
      <button className="brand brandButton" type="button" onClick={onShowHome}>
         <span className="brandMark">GX</span>
         <span>GymXP</span>
       </button>
 
-      <nav className="navTabs" aria-label="Main navigation">
+      {isAuthenticated ? <nav className="navTabs" aria-label="Main navigation">
          <button
           className={activeView === "home" ? "active" : ""}
           type="button"
@@ -61,7 +101,6 @@ function Header({ activeView, onShowHome, onShowLogin, onShowProfile, onShowNutr
         >
           Workouts
         </button>
-        <button type="button">Progress</button>
         <button
           className={activeView === "nutrition" ? "active" : ""}
           type="button"
@@ -76,29 +115,47 @@ function Header({ activeView, onShowHome, onShowLogin, onShowProfile, onShowNutr
         >
           Profile
         </button>
-      </nav>
+      </nav> : <span aria-hidden="true" />}
 
-      <button
-        className={`profileChip loginChip ${
-          activeView === "login" ? "active" : ""
-        }`}
-        type="button"
-        onClick={onShowLogin}
-      >
-        <span className="avatar">GX</span>
-        <span>Sign in</span>
-      </button>
+      {isAuthenticated ? (
+        <div className="accountActions">
+          <button className="profileChip" type="button" onClick={onShowProfile}>
+            <span className="avatar">{getInitials(user)}</span>
+            <span>{getDisplayName(user)}</span>
+          </button>
+          <button className="secondaryBtn signOutBtn" type="button" onClick={onSignOut}>
+            <LogOut size={17} />
+            <span>Sign out</span>
+          </button>
+        </div>
+      ) : (
+        <button
+          className={`profileChip loginChip ${activeView === "login" ? "active" : ""}`}
+          type="button"
+          onClick={onShowLogin}
+        >
+          <span className="avatar">GX</span>
+          <span>Sign in</span>
+        </button>
+      )}
     </header>
   );
 }
 
-function TodayPlan() {
+function TodayPlan({ user }) {
+  const workoutTitles = {
+    "Build strength": "Full body strength",
+    "Lean muscle": "Upper body hypertrophy",
+    "Lose weight": "Full body conditioning",
+    "Improve endurance": "Cardio endurance",
+  };
+
   return (
     <section className="panel planPanel">
       <div className="panelHeader">
         <div>
           <p className="eyebrow">AI workout preview</p>
-          <h1>Upper body foundations</h1>
+          <h1>{workoutTitles[user.goal] || "Personalized training session"}</h1>
         </div>
         <span className="statusPill">Adapted today</span>
       </div>
@@ -109,20 +166,20 @@ function TodayPlan() {
           alt="Person training with dumbbells"
         />
         <div className="heroOverlay">
-          <strong>45 min</strong>
-          <span>Dumbbells + bench</span>
+          <strong>{user.session_length || 45} min</strong>
+          <span>{user.equipment || "Flexible equipment"}</span>
         </div>
       </div>
 
       <div className="planMeta">
         <span>
-          <Target size={18} /> Build strength
+          <Target size={18} /> {user.goal || "Your goal"}
         </span>
         <span>
-          <Activity size={18} /> Beginner-safe
+          <Activity size={18} /> {user.experience || "Beginner"}
         </span>
         <span>
-          <ShieldCheck size={18} /> Knee friendly
+          <ShieldCheck size={18} /> {user.constraints?.trim() ? "Constraints included" : "No restrictions noted"}
         </span>
       </div>
 
@@ -162,7 +219,7 @@ function WorkoutList() {
   );
 }
 
-function CoachNote() {
+function CoachNote({ user }) {
   return (
     <section className="coachPanel">
       <div className="coachIcon">
@@ -171,19 +228,26 @@ function CoachNote() {
       <div>
         <h2>Why this plan</h2>
         <p>
-          Intensity is moderate because yesterday&apos;s leg session was marked
-          difficult and sleep was below target. Pressing volume stays high while
-          knee load stays low.
+          This preview reflects your {user.goal?.toLowerCase() || "training goal"},{" "}
+          {user.experience?.toLowerCase() || "current experience"} level, and{" "}
+          {user.equipment?.toLowerCase() || "available equipment"}.
+          {user.constraints?.trim() && ` It also accounts for: ${user.constraints.trim()}`}
         </p>
       </div>
     </section>
   );
 }
 
-function StatStrip() {
+function StatStrip({ user }) {
+  const profileStats = [
+    ["Weekly workouts", `${user.days_per_week || 4} days`, "consistency"],
+    ["Session length", `${user.session_length || 45} min`, "progression"],
+    ["Experience", user.experience || "Beginner", "recovery"],
+  ];
+
   return (
-    <section className="statStrip" aria-label="Progress summary">
-      {goals.map(([label, value, tone]) => (
+    <section className="statStrip" aria-label="Profile summary">
+      {profileStats.map(([label, value, tone]) => (
         <article className={`stat ${tone}`} key={label}>
           <span>{label}</span>
           <strong>{value}</strong>
@@ -193,7 +257,13 @@ function StatStrip() {
   );
 }
 
-function NutritionPanel() {
+function NutritionPanel({ user }) {
+  const nutritionItems = [
+    ["Diet pattern", user.diet_pattern || "Omnivore", "Your preference", "protein"],
+    ["Macro focus", user.macro_focus || "Balanced", "Plan emphasis", "carbs"],
+    ["Meals per day", user.meals_per_day || "3", "Daily schedule", "fat"],
+  ];
+
   return (
     <section className="panel">
       <div className="sectionTitle">
@@ -202,7 +272,7 @@ function NutritionPanel() {
       </div>
 
       <div className="macroList">
-        {macroItems.map(([label, value, helper, type]) => (
+        {nutritionItems.map(([label, value, helper, type]) => (
           <div className="macroRow" key={label}>
             <span className={`macroDot ${type}`} />
             <div>
@@ -217,7 +287,28 @@ function NutritionPanel() {
   );
 }
 
-function ProfilePanel({ onShowProfile }) {
+function ProfilePanel({ user, onShowProfile }) {
+  const goal = user.goal || "Your training goal";
+  const equipment = user.equipment || "Flexible equipment";
+  const sessions = user.days_per_week || 4;
+  const sessionLength = user.session_length || 45;
+  const completionFields = [
+    user.display_name,
+    user.age,
+    user.height_cm,
+    user.weight_kg,
+    user.goal,
+    user.experience,
+    user.equipment,
+    user.diet_pattern,
+    user.macro_focus,
+  ];
+  const completion = Math.round(
+    (completionFields.filter((value) => value !== null && value !== undefined && value !== "").length /
+      completionFields.length) *
+      100,
+  );
+
   return (
     <section className="panel profilePanel">
       <div className="sectionTitle">
@@ -228,216 +319,135 @@ function ProfilePanel({ onShowProfile }) {
       </div>
 
       <div className="goalMeter">
-        <div className="ring">68%</div>
+        <div className="ring">{completion}%</div>
         <div>
-          <strong>Lean muscle</strong>
+          <strong>{goal}</strong>
           <p>
-            4 workouts weekly, home or gym equipment, avoid high-impact knee
-            movements.
+            {sessions} workouts weekly, {equipment.toLowerCase()},{" "}
+            {user.constraints?.trim() || "with no movement restrictions currently noted"}
           </p>
         </div>
       </div>
 
       <div className="tags">
-        <span>Home + gym</span>
-        <span>High protein</span>
-        <span>45 min sessions</span>
+        <span>{equipment}</span>
+        <span>{user.macro_focus || "Balanced nutrition"}</span>
+        <span>{sessionLength} min sessions</span>
       </div>
     </section>
   );
 }
 
-// function LoginPage({ onShowHome }) {
-//   // 1. Create states to hold the text the user types in
-//   const [email, setEmail] = useState('');
-//   const [password, setPassword] = useState('');
-//   const [errorMessage, setErrorMessage] = useState('');
 
-//   // 2. The function that triggers when the user clicks "Sign In"
-//   const handleLoginSubmit = async (event) => {
-//     event.preventDefault(); // Stop the page from refreshing
-//     setErrorMessage('');    // Clear any old errors
-
-//     // FastAPI's OAuth2 system expects data formatted as standard Form Data
-//     const formData = new FormData();
-//     formData.append('username', email); // We pass the email string as the "username" parameter
-//     formData.append('password', password);
-
-//     try {
-//       // Send the POST request to your running backend
-//       const response = await fetch('http://localhost:8000/login', {
-//         method: 'POST',
-//         body: formData,
-//       });
-
-//       const data = await response.json();
-
-//       if (response.ok) {
-//         // Success! Save the secure token to the browser storage
-//         localStorage.setItem('userToken', data.access_token);
-        
-//         // Use the prop William built to instantly switch the screen to the Home Dashboard!
-//         onShowHome(); 
-//       } else {
-//         // If your backend throws a 401 (Invalid credentials), show it on screen
-//         setErrorMessage(data.detail || 'Login failed. Please try again.');
-//       }
-//     } catch (error) {
-//       setErrorMessage('Cannot reach backend server. Make sure Uvicorn is running!');
-//     }
-//   };
-//   return (
-//     <section className="loginPage" aria-label="GymXP sign in">
-//       <div className="loginStory">
-//         <img
-//           src="https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=1200&q=80"
-//           alt="Athlete training with battle ropes"
-//         />
-//         <div className="loginStoryContent">
-//           <p className="eyebrow">AI workout intelligence</p>
-//           <h1>Train with a plan that adapts before you stall.</h1>
-//           <div className="loginMetrics" aria-label="Training highlights">
-//             <span>
-//               <strong>45m</strong>
-//               Smart session
-//             </span>
-//             <span>
-//               <strong>+8%</strong>
-//               Weekly volume
-//             </span>
-//             <span>
-//               <strong>78</strong>
-//               Recovery score
-//             </span>
-//           </div>
-//         </div>
-//       </div>
-
-
-// {/* 3. Link the form submission directly to our new function */}
-//       <form className="loginPanel" onSubmit={handleLoginSubmit}>
-//         <div className="loginPanelHeader">
-//           <span className="loginIcon">
-//             <BrainCircuit size={24} />
-//           </span>
-//           <div>
-//             <p className="eyebrow">Welcome back</p>
-//             <h2>Sign in to GymXP</h2>
-//           </div>
-//         </div>
-
-//         <label className="fieldGroup">
-//           <span>Email</span>
-//           <span className="inputWrap">
-//             <Mail size={18} />
-//             {/* 4. Connect the email input to React state */}
-//             <input 
-//               type="email" 
-//               placeholder="you@example.com" 
-//               value={email}
-//               onChange={(e) => setEmail(e.target.value)}
-//               required
-//             />
-//           </span>
-//         </label>
-
-//         <label className="fieldGroup">
-//           <span>Password</span>
-//           <span className="inputWrap">
-//             <LockKeyhole size={18} />
-//             {/* 5. Connect the password input to React state */}
-//             <input 
-//               type="password" 
-//               placeholder="Enter password" 
-//               value={password}
-//               onChange={(e) => setPassword(e.target.value)}
-//               required
-//             />
-//           </span>
-//         </label>
-
-//         <div className="loginOptions">
-//           <label className="rememberChoice">
-//             <input type="checkbox" />
-//             <span>Remember me</span>
-//           </label>
-//           <button className="textButton" type="button">
-//             Forgot password
-//           </button>
-//         </div>
-
-//         {/* 6. Changed type from "button" to "submit" so hitting enter or clicking triggers the form submission */}
-//         <button className="primaryBtn loginSubmit" type="submit">
-//           <span>Sign in</span>
-//           <ArrowRight size={18} />
-//         </button>
-
-//         <button
-//           className="secondaryBtn demoButton"
-//           type="button"
-//           onClick={onShowHome}
-//         >
-//           <Dumbbell size={18} />
-//           <span>View demo dashboard</span>
-//         </button>
-
-//         <p className="signupPrompt">
-//           New to GymXP? <button type="button">Create an account</button>
-//         </p>
-//       </form>
-//     </section>
-//   );
-// }
 
 function App() {
-  const [activeView, setActiveView] = useState("home");
+  const storedToken = localStorage.getItem("userToken");
+  const [activeView, setActiveView] = useState(storedToken ? "home" : "login");
+  const [authStatus, setAuthStatus] = useState(storedToken ? "checking" : "anonymous");
+  const [user, setUser] = useState(null);
+
+  const signOut = useCallback(() => {
+    localStorage.removeItem("userToken");
+    setUser(null);
+    setAuthStatus("anonymous");
+    setActiveView("login");
+  }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem("userToken");
+    if (!token) return;
+
+    let cancelled = false;
+    fetchProfile(token)
+      .then((profile) => {
+        if (cancelled) return;
+        setUser(profile);
+        setAuthStatus("authenticated");
+      })
+      .catch(() => {
+        if (!cancelled) signOut();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [signOut]);
+
+  const handleAuthenticated = async (token) => {
+    const profile = await fetchProfile(token);
+    localStorage.setItem("userToken", token);
+    setUser(profile);
+    setAuthStatus("authenticated");
+    setActiveView("home");
+  };
+
+  const showProtectedView = (view) => {
+    setActiveView(authStatus === "authenticated" ? view : "login");
+  };
+  
   const showHome = () => setActiveView("home");
   const showLogin = () => setActiveView("login");
   const showProfile = () => setActiveView("profile");
   const showNutrition = () => setActiveView("nutrition");
   const showWorkouts2 = () => setActiveView("workouts2");
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const displayName = getDisplayName(user);
+
   return (
     <main className="appShell">
       <Header
         activeView={activeView}
+        isAuthenticated={authStatus === "authenticated"}
+        user={user}
         onShowHome={showHome}
         onShowLogin={showLogin}
         onShowProfile={showProfile}
         onShowNutrition={showNutrition}
         onShowWorkouts2={showWorkouts2}
+        onSignOut={signOut}
       />
 
-      {activeView === "login" ? (
-        // changes to link to AuthPage.jsx, which has the login form and logic, instead of the Home dashboard  
-        <AuthPage onShowHome={showHome} />
+      {authStatus === "checking" ? (
+        <section className="panel profilePage profileEmpty" aria-live="polite">
+          <p className="profileLoading">Checking your session...</p>
+        </section>
+      ) : authStatus !== "authenticated" ? (
+        <AuthPage onAuthenticated={handleAuthenticated} />
       ) : activeView === "profile" ? (
-        <ProfilePage onShowLogin={showLogin} />
+        <ProfilePage
+          onShowLogin={showLogin}
+          onAuthExpired={signOut}
+          onProfileUpdated={setUser}
+        />
       ) : activeView === "nutrition" ? (
-        <NutritionPage onShowLogin={showLogin} />
+        <NutritionPage onShowLogin={showLogin} onAuthExpired={signOut} />
       ) : activeView === "workouts2" ? (
-        <WorkoutSuggestionsPage2 onShowLogin={showLogin} />
+        <WorkoutSuggestionsPage2 onAuthExpired={signOut} />
       ) : (
         <div className="dashboard">
           <div className="mainColumn">
             <div className="welcome">
-              <p className="eyebrow">Sprint 1 Demo</p>
-              <h1>Good morning, William</h1>
+              <p className="eyebrow">Your GymXP dashboard</p>
+              <h1>{greeting}, {displayName}</h1>
               <p>
-                Your plan is balanced around goals, equipment, recovery, and
-                recent workout feedback.
+                Your {user.goal?.toLowerCase() || "training"} plan is tuned for{" "}
+                {user.equipment?.toLowerCase() || "your available equipment"},{" "}
+                {user.session_length || 45}-minute sessions, and {user.days_per_week || 4}{" "}
+                workouts each week.
               </p>
             </div>
 
-            <TodayPlan />
+            <TodayPlan user={user} />
             <WorkoutList />
           </div>
 
           <aside className="sideColumn">
-            <StatStrip />
-            <CoachNote />
-            <ProfilePanel onShowProfile={showProfile} />
-            <NutritionPanel />
+            <StatStrip user={user} />
+            <CoachNote user={user} />
+            <ProfilePanel user={user} onShowProfile={showProfile} />
+            <NutritionPanel user={user} />
           </aside>
         </div>
       )}
