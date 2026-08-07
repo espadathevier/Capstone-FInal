@@ -21,6 +21,10 @@ import joblib
 import bcrypt
 import jwt
 
+from pydantic import BaseModel
+from google import genai
+from google.genai import types
+
 from openai import OpenAI
 from dotenv import load_dotenv
 load_dotenv()
@@ -1318,3 +1322,194 @@ def predict_workout(data: PredictionInput, user: UserDB = Depends(get_current_us
          "m1": wo_muscles[0],
          "pro": round(progress)
          }
+
+
+
+
+# AI Chatbox implementation using Gemini API
+base_url= "https://aistudio.google.com/api-keys"
+
+
+API_KEY = os.getenv("GEMINI_API_KEY")
+
+client = genai.Client(api_key=API_KEY)
+
+
+class ChatMessage(BaseModel):
+    message: str
+
+
+def update_profile_info(
+    user_id: int,
+    db: Session,
+    display_name: Optional[str] = None,
+    weight_kg: Optional[float] = None,
+    height_cm: Optional[float] = None,
+    goal: Optional[str] = None,
+    daily_calorie_target: Optional[int] = None,
+    allergies: Optional[List[str]] = None
+) -> str:
+    """Updates the user's profile details directly in the database."""
+    profile = db.query(ProfileDB).filter(ProfileDB.user_id == user_id).first()
+    if not profile:
+        profile = ProfileDB(user_id=user_id)
+        db.add(profile)
+
+    updates = []
+    if display_name is not None:
+        profile.display_name = display_name
+        updates.append(f"Name set to '{display_name}'")
+    if weight_kg is not None:
+        profile.weight_kg = weight_kg
+        updates.append(f"Weight updated to {weight_kg} kg")
+    if height_cm is not None:
+        profile.height_cm = int(height_cm)
+        updates.append(f"Height updated to {height_cm} cm")
+    if goal is not None:
+        profile.goal = goal
+        updates.append(f"Goal changed to '{goal}'")
+    if daily_calorie_target is not None:
+        profile.daily_calorie_target = daily_calorie_target
+        updates.append(f"Daily calorie target set to {daily_calorie_target} kcal")
+    if allergies is not None:
+        profile.allergies = json.dumps(allergies)
+        updates.append(f"Allergies set to {', '.join(allergies)}")
+
+    if not updates:
+        return "No specific profile fields were recognized to update."
+
+    db.commit()
+    db.refresh(profile)
+    return f"Database successfully updated: {'; '.join(updates)}."
+
+
+def generate_new_nutrition_plan(user_id: int, db: Session, replace_existing: bool = False) -> str:
+    """Archives old schedules and creates a new 14-day schedule entry in ScheduleDB."""
+    if replace_existing:
+        db.query(ScheduleDB).filter(
+            ScheduleDB.user_id == user_id, 
+            ScheduleDB.status == "active"
+        ).update({"status": "archived"})
+
+    new_schedule = ScheduleDB(
+        user_id=user_id,
+        start_date=date.today(),
+        length_days=14,
+        status="active",
+        summary="Generated via GymXP Assistant Chat",
+        targets_json=json.dumps({"calories": 2200, "protein_g": 160, "carbs_g": 210, "fat_g": 70, "water_ml": 3000})
+    )
+    db.add(new_schedule)
+    db.commit()
+
+    action = "Replaced existing" if replace_existing else "Generated new"
+    return f"Successfully {action.lower()} 14-day nutrition plan! Tell the user to refresh or check their Nutrition tab."
+
+
+def log_meal_status(user_id: int, db: Session, meal_name: str, status_value: str) -> str:
+    """Updates a specific meal entry status in ScheduleEntryDB (planned/completed/skipped)."""
+    valid_statuses = ["planned", "completed", "skipped"]
+    clean_status = status_value.lower().strip()
+    
+    if clean_status not in valid_statuses:
+        clean_status = "completed"
+
+    entry = db.query(ScheduleEntryDB).join(ScheduleDB).join(MealDB).filter(
+        ScheduleDB.user_id == user_id,
+        ScheduleDB.status == "active",
+        MealDB.name.ilike(f"%{meal_name}%")
+    ).first()
+
+    if entry:
+        entry.status = clean_status
+        db.commit()
+        return f"Marked '{entry.meal.name if hasattr(entry, 'meal') else meal_name}' as {clean_status} in your tracking."
+    else:
+        return f"Logged '{meal_name}' as {clean_status}, though I couldn't find a direct slot on today's schedule."
+
+
+
+
+
+
+
+@app.post("/chat")
+def chat_with_ai(
+    chat_data: ChatMessage,
+    user: UserDB = Depends(get_current_user), 
+    db: Session = Depends(get_db)
+):
+    user_text = chat_data.message
+
+    profile = get_or_create_profile(user, db)
+    
+    user_name = profile.display_name or "Friend"
+    user_weight = f"{profile.weight_kg} kg" if profile.weight_kg else "Not specified"
+    user_goal = profile.goal or "Not specified"
+    
+    try:
+        allergy_list = json.loads(profile.allergies or "[]")
+        user_allergies = ", ".join(allergy_list) if allergy_list else "None"
+    except Exception:
+        user_allergies = "None"
+
+
+    nutrition_context = "- Plan Status: No active nutrition plan yet."
+    try:
+        active_plan = db.query(ScheduleDB).filter(
+            ScheduleDB.user_id == user.id, 
+            ScheduleDB.status == "active"
+        ).first()
+        
+        if active_plan and active_plan.targets_json:
+            targets = json.loads(active_plan.targets_json)
+            nutrition_context = (
+                f"- Daily Targets: {targets.get('calories')} kcal, {targets.get('protein_g')}g Protein, "
+                f"{targets.get('carbs_g')}g Carbs, {targets.get('fat_g')}g Fat, {targets.get('water_ml')}ml Water.\n"
+                f"- Plan Status: Active 14-day rotating schedule."
+            )
+    except Exception as e:
+        print(f"Notice: Could not fetch nutrition data ({e})")
+
+    coach_prompt = (
+        f"You are the GymXP Coach, an energetic and supportive fitness assistant.\n"
+        f"You are currently talking to: {user_name}.\n\n"
+        f"--- USER PROFILE ---\n"
+        f"- Weight: {user_weight}\n"
+        f"- Primary Goal: {user_goal}\n"
+        f"- Allergies: {user_allergies}\n\n"
+        f"--- NUTRITION DATA ---\n"
+        f"{nutrition_context}\n\n"
+        f"Rules:\n"
+        f"1. Address the user by their name ({user_name}).\n"
+        f"2. Keep answers concise and motivating.\n"
+        f"3. Use `update_profile_info` if they ask to change their weight, goals, or allergies.\n"
+        f"4. Use `generate_new_nutrition_plan` if they ask to create or rebuild their diet plan.\n"
+        f"5. Use `log_meal_status` if they tell you they ate or skipped a meal."
+    )
+
+    def tool_update_profile(display_name: Optional[str] = None, weight_kg: Optional[float] = None, 
+                            height_cm: Optional[float] = None, goal: Optional[str] = None, 
+                            daily_calorie_target: Optional[int] = None, allergies: Optional[List[str]] = None) -> str:
+        return update_profile_info(user.id, db, display_name, weight_kg, height_cm, goal, daily_calorie_target, allergies)
+
+    def tool_generate_plan(replace_existing: bool = False) -> str:
+        return generate_new_nutrition_plan(user.id, db, replace_existing)
+
+    def tool_log_meal(meal_name: str, status: str) -> str:
+        return log_meal_status(user.id, db, meal_name, status)
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=user_text,
+            config=types.GenerateContentConfig(
+                system_instruction=coach_prompt,
+                temperature=0.7,
+                tools=[tool_update_profile, tool_generate_plan, tool_log_meal]
+            )
+        )
+        return {"reply": response.text}
+
+    except Exception as e:
+        return {"reply": f"Sorry {user_name}, I ran into an issue connecting to my brain. Error: {str(e)}"}

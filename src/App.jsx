@@ -4,6 +4,8 @@ import ProfilePage from "./ProfilePage";
 import NutritionPage from "./NutritionPage";
 // import WorkoutSuggestionsPage from "./WorkoutSuggestionsPage";
 import WorkoutSuggestionsPage2 from "./WorkoutSuggestionsPage2";
+import AIChatbot1 from "./AIChatbot1"
+
 
 import {
   Activity,
@@ -451,6 +453,7 @@ function App() {
           </aside>
         </div>
       )}
+      <AIChatbot1 />
     </main>
   );
 }
