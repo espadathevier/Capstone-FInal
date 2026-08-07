@@ -28,6 +28,13 @@ const GOAL_OPTIONS = ["Lean muscle", "Build strength", "Lose weight", "Improve e
 const EXPERIENCE_OPTIONS = ["Beginner", "Intermediate", "Advanced"];
 const EQUIPMENT_OPTIONS = ["Home only", "Gym only", "Home + gym"];
 const SESSION_OPTIONS = [30, 45, 60, 75, 90];
+const BODYPARTS_OPTIONS = ['Abdominals', 'Chest', 'Forearms', 'Biceps', 'Core', 'Calves',
+                    'Adductors', 'Glutes', 'Abductors', 'Shoulders', 'Quadriceps', 
+                    'Triceps', 'Lats', 'Middle Back',
+                    'Neck', 'Lower Back', 'Hamstrings', 'Traps'];
+const SEX_OPTIONS = ['Female', 'Male', 'Other'];
+const CONSTRAINTS_OPTIONS = ['chest', 'upper legs', 'shoulders', 'arms', 'core', 'back',
+                              'cardio', 'lower legs'];
 
 const DIET_PATTERNS = [
   "Omnivore", "Vegetarian", "Vegan", "Pescatarian", "Keto",
@@ -115,7 +122,9 @@ function ProfilePage({ onShowLogin }) {
   };
 
   const toggleAllergen = (name) => toggleListField("allergies", name);
-
+  const toggleBodyparts = (name) => toggleListField("bodyparts", name);
+  const toggleConstraints = (name) => toggleListField("constraints2", name);
+  
   const addCustomAllergen = () => {
     const value = customAllergen.trim();
     if (!value) return;
@@ -148,10 +157,13 @@ function ProfilePage({ onShowLogin }) {
       age: toNumberOrNull(editable.age),
       height_cm: toNumberOrNull(editable.height_cm),
       weight_kg: toNumberOrNull(editable.weight_kg),
+      heart_rate: toNumberOrNull(editable.heart_rate),
       session_length: toNumberOrNull(editable.session_length),
       days_per_week: toNumberOrNull(editable.days_per_week),
       daily_calorie_target: toNumberOrNull(editable.daily_calorie_target),
       allergies: editable.allergies || [],
+      bodyparts: editable.bodyparts || [],
+      constraints2: editable.constraints2 || [],
       preferred_proteins: editable.preferred_proteins || [],
       favorite_cuisines: editable.favorite_cuisines || [],
     };
@@ -221,6 +233,8 @@ function ProfilePage({ onShowLogin }) {
 
   // All allergens to show as chips: the common set plus any custom ones added.
   const allergenChips = Array.from(new Set([...COMMON_ALLERGENS, ...(form.allergies || [])]));
+  const bodypartsChips = Array.from(new Set([...BODYPARTS_OPTIONS, ...(form.bodyparts || [])]));
+  const constraintsChips = Array.from(new Set([...CONSTRAINTS_OPTIONS, ...(form.constraints2 || [])]));
 
   return (
     <form className="profilePage" onSubmit={handleSave}>
@@ -284,8 +298,21 @@ function ProfilePage({ onShowLogin }) {
                 value={form.weight_kg ?? ""} onChange={(e) => updateField("weight_kg", e.target.value)} />
             </span>
           </label>
+
+          <label className="fieldGroup">
+                      <span>Gender</span>
+                      <span className="inputWrap">
+                        <Scale size={18} />
+                        <select value={form.sex ?? ""} onChange={(e) => updateField("sex", e.target.value)}>
+                          {SEX_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                      </span>
+                    </label>
+
         </div>
       </section>
+
+      
 
       <section className="panel">
         <div className="sectionTitle profileSection">
@@ -342,16 +369,57 @@ function ProfilePage({ onShowLogin }) {
                 value={form.days_per_week ?? ""} onChange={(e) => updateField("days_per_week", e.target.value)} />
             </span>
           </label>
+
+          <label className="fieldGroup">
+                      <span>Heart Rate (bpm)</span>
+                      <span className="inputWrap">
+                        <Scale size={18} />
+                        <input type="number" min="0" step="1" placeholder="bpm"
+                          value={form.heart_rate ?? ""} onChange={(e) => updateField("heart_rate", e.target.value)} />
+                      </span>
+                    </label>
         </div>
 
-        <label className="fieldGroup profileWide">
-          <span>Injuries or movements to avoid</span>
-          <span className="inputWrap inputWrap--textarea">
-            <ShieldCheck size={18} />
-            <textarea rows={2} placeholder="e.g. Avoid high-impact knee movements"
-              value={form.constraints ?? ""} onChange={(e) => updateField("constraints", e.target.value)} />
-          </span>
-        </label>
+                <label className="fieldGroup profileWide">
+                  <span>
+                    <AlertTriangle size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+                    Focus
+                  </span>
+                  <div className="chipGroup">
+                    {bodypartsChips.map((name) => {
+                      const on = (form.bodyparts || []).includes(name);
+                      return (
+                        <button key={name} type="button"
+                          className={`chip ${on ? "chip--on" : ""}`}
+                          aria-pressed={on}
+                          onClick={() => toggleBodyparts(name)}>
+                          {name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </label>
+        
+        
+                <label className="fieldGroup profileWide">
+                  <span>
+                    <AlertTriangle size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+                    Constraints
+                  </span>
+                  <div className="chipGroup">
+                    {constraintsChips.map((name) => {
+                      const on = (form.constraints2 || []).includes(name);
+                      return (
+                        <button key={name} type="button"
+                          className={`chip ${on ? "chip--on" : ""}`}
+                          aria-pressed={on}
+                          onClick={() => toggleConstraints(name)}>
+                          {name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </label>
       </section>
 
       <section className="panel">

@@ -1,11 +1,13 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader
 import os
 import tqdm
 import pandas as pd
 import numpy as np
+import joblib
 import regex as re
 import random
 from sklearn.model_selection import train_test_split
@@ -118,6 +120,27 @@ df_cleaned['sex'] = df_cust['sex']
 # Dropping unnecessary columns
 df_cleaned = df_cleaned.drop(columns=['customer'])
 
+new_sex = []
+new_equipment = []
+for i, dat in enumerate(df_cleaned.iterrows()):
+    # Expanding sexual orientaions
+    num = random.randint(1,100)
+    if num <= 10:
+        new_sex.append('O')
+    else:
+        new_sex.append(df_cleaned.iloc[i]['sex'])
+
+    # Refining Equipment
+    if dat[1]['equipment'] == 'Body Only':
+        new_equipment.append('Home')
+    elif dat[1]['equipment'] == 'Machine':
+        new_equipment.append('Gym')
+    else:
+        new_equipment.append('Home + Gym')
+
+df_cleaned['sex'] = new_sex
+df_cleaned['equipment'] = new_equipment
+
 # raw customer dataset
 raw_train, raw_test_val = train_test_split(df_cleaned, test_size=0.3, random_state=42)
 raw_test, raw_val = train_test_split(raw_test_val, test_size=0.5, random_state=42)
@@ -132,6 +155,8 @@ def drop_ohe_cols(df):
 X_train = drop_ohe_cols(raw_train)
 X_test = drop_ohe_cols(raw_test)
 X_val = drop_ohe_cols(raw_val)
+
+X_test.to_csv('./data/test_data_sample.csv', index=False)
 
 def label_tensor(labels):
     temp_list = []
@@ -185,7 +210,7 @@ class WorkoutNet(nn.Module):
     def __init__(self):
         super(WorkoutNet, self).__init__()
         # Encoding Layers
-        self.fc1 = nn.Linear(42, 64, device=device)
+        self.fc1 = nn.Linear(34, 64, device=device)
         self.fc2 = nn.Linear(64, 32, device=device)
 
         # Output Layer
@@ -258,3 +283,4 @@ for epoch in range(1, n_epochs+1):
 
 # Save final model parameters
 torch.save(model.state_dict(), 'final_model.pth')
+joblib.dump(scaler, "scaler.joblib")

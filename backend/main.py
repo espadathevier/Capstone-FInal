@@ -11,10 +11,13 @@ import pandas as pd
 import torch
 import math
 import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 import os
 import json
+import sqlite3
 import random
+import joblib
 import bcrypt
 import jwt
 
@@ -49,9 +52,13 @@ class ProfileDB(Base):
     age = Column(Integer, nullable=True)
     height_cm = Column(Integer, nullable=True)
     weight_kg = Column(Float, nullable=True)
+    heart_rate = Column(Integer, nullable=True)
     goal = Column(String, default="Lean muscle")
     experience = Column(String, default="Beginner")
     equipment = Column(String, default="Home + gym")
+    sex = Column(String, default="Other")
+    bodyparts = Column(Text, default="[]")
+    constraints2 = Column(Text, default="[]")
     session_length = Column(Integer, default=45)
     days_per_week = Column(Integer, default=4)
     constraints = Column(String, default="")  # training/injury note
@@ -174,7 +181,9 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
 class ProfileUpdate(BaseModel):
     display_name: Optional[str] = None
     age: Optional[int] = None
+    sex: Optional[str] = None
     height_cm: Optional[int] = None
+    heart_rate: Optional[int] = None
     weight_kg: Optional[float] = None
     goal: Optional[str] = None
     experience: Optional[str] = None
@@ -183,6 +192,8 @@ class ProfileUpdate(BaseModel):
     days_per_week: Optional[int] = None
     constraints: Optional[str] = None
     allergies: Optional[List[str]] = None
+    bodyparts: Optional[List[str]] = None
+    constraints2: Optional[List[str]] = None
     diet_pattern: Optional[str] = None
     macro_focus: Optional[str] = None
     disliked_foods: Optional[str] = None
@@ -208,8 +219,12 @@ def serialize_profile(user: UserDB, profile: ProfileDB) -> dict:
         "email": user.email,  # read-only, owned by the account
         "display_name": profile.display_name or "",
         "age": profile.age,
+        "sex": profile.sex,
+        "bodyparts": load_json_list(profile.bodyparts),
+        "constraints2": load_json_list(profile.constraints2),
         "height_cm": profile.height_cm,
         "weight_kg": profile.weight_kg,
+        "heart_rate": profile.heart_rate,
         "goal": profile.goal,
         "experience": profile.experience,
         "equipment": profile.equipment,
@@ -655,7 +670,7 @@ def update_profile(updates: ProfileUpdate, user: UserDB = Depends(get_current_us
     profile = get_or_create_profile(user, db)
     changes = updates.model_dump(exclude_unset=True)
     # These three are stored as JSON text, so set them separately.
-    for list_field in ("allergies", "preferred_proteins", "favorite_cuisines"):
+    for list_field in ("allergies", "preferred_proteins", "favorite_cuisines", "bodyparts", "constraints2"):
         if list_field in changes:
             setattr(profile, list_field, json.dumps(changes.pop(list_field)))
     for field, value in changes.items():
@@ -1111,22 +1126,64 @@ def home():
     return {"status": "API is online and serving models"}
 
 @app.post("/predict-workout")
-def predict_workout(data: PredictionInput):
-    # Extract data fields safely validated by Pydantic
-    user_id = data.user_id
+def predict_workout(data: PredictionInput, user: UserDB = Depends(get_current_user), db: Session = Depends(get_db)):
+
+    user_id = user.id
+
+    # Read database
+    conn = sqlite3.connect("workout_demo.db")
+    df = pd.read_sql_query("SELECT * FROM profiles WHERE user_id = " + str(user_id), conn)
+    conn.close()
+
+    df = pd.DataFrame(df)
+
+    data3={'heart_rate': df['heart_rate'],
+    'height(cm)': df['height_cm'],'weight(kg)':df['weight_kg'],'age':df['age'],
+                            'experience_level_Beginner': 1.0 if df['experience'].values[0] == 'Beginner' else 0.0,
+                            'experience_level_Experienced': 1.0 if df['experience'].values[0] == 'Experienced' else 0.0,
+                            'experience_level_Intermediate': 1.0 if df['experience'].values[0] == 'Intermediate' else 0.0,
+                            'equipment_Gym': 1.0 if df['equipment'].values[0] == 'Gym Only' else 0.0,
+                            'equipment_Home': 1.0 if df['equipment'].values[0] == 'Home' else 0.0,
+                            'equipment_Home + Gym': 1.0 if df['equipment'].values[0] == 'Home + Gym' else 0.0,
+                            'goals_Cardio': 1.0 if df['goal'].values[0] == 'Cardio' else 0.0,
+                            'goals_Strength': 1.0 if df['goal'].values[0] == 'Strength' else 0.0,
+                            'goals_Weight Loss': 1.0 if df['goal'].values[0] == 'Weight Loss' else 0.0,
+                            'bodypart1_Abdominals': 1. if 'Abdominals' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Abductors': 1. if 'Abductors' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Adductors': 1. if 'Adductors' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Biceps': 1. if 'Biceps' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Calves': 1. if 'Calves' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Chest': 1. if 'Chest' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Core': 1. if 'Core' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Forearms': 1. if 'Forearms' in df['bodyparts'][0] else 0.0,
+                            'bodypart1_Glutes': 1. if 'Glutes' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Hamstrings': 1. if 'Hamstrings' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Lats': 1. if 'Lats' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Lower Back': 1. if 'Lower Back' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Middle Back': 1. if 'Middle Back' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Neck': 1. if 'Neck' in df['bodyparts'][0] else 0,
+                            'bodypart2_Quadriceps': 1. if 'Quadriceps' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Shoulders': 1. if 'Shoulders' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Traps': 1. if 'Traps' in df['bodyparts'][0] else 0.0,
+                            'bodypart2_Triceps': 1. if 'Triceps' in df['bodyparts'][0] else 0.0,
+                            'sex_F': 1.0 if df['sex'].values[0] == 'Female' else 0.0,
+                            'sex_M': 1.0 if df['sex'].values[0] == 'Male' else 0.0,
+                            'sex_O': 1.0 if df['sex'].values[0] == 'Other' else 0.0}
+
+    data2 = pd.DataFrame(data3)
+    loaded_scaler = joblib.load("scaler.joblib")
+    data_scaled = loaded_scaler.transform(data2)  
 
     # Model definition v -----------------------------------------------------------
     # Define the device
-    # Define the device
     device = 'cpu'
-    #user_id = 59
 
     # Define the model
     class WorkoutNet(nn.Module):
         def __init__(self):
             super(WorkoutNet, self).__init__()
             # Encoding Layers
-            self.fc1 = nn.Linear(42, 64, device=device)
+            self.fc1 = nn.Linear(34, 64, device=device)
             self.fc2 = nn.Linear(64, 32, device=device)
 
             # Output Layer
@@ -1153,18 +1210,18 @@ def predict_workout(data: PredictionInput):
     # Model definition ^ -----------------------------------------------------------
 
     # Importing data v -------------------------------------------------------------
-    user_data = pd.read_csv('./data/test_data.csv', header = None)
-    user_data_init = pd.read_csv('./data/test_data_init.csv')
-    exercise_list = pd.read_csv('./data/exercise_list.csv')
+
+    user_name = df['display_name']
 
     # Individual user data
     wo_history = pd.read_csv('./data/wo_history.csv', header=None)
     wo_liked = pd.read_csv('./data/wo_liked.csv', header= None)
+    exercise_list= pd.read_csv('./data/exercise_list_muscle.csv')
 
     # Importing data ^ -------------------------------------------------------------
 
     # Testing model on a specific user
-    user_data_specific = torch.tensor(user_data.iloc[user_id].to_list())
+    user_data_specific = torch.tensor(data_scaled.tolist())
     _, weights = model(user_data_specific)
 
     logits = weights.detach().cpu()
@@ -1175,40 +1232,42 @@ def predict_workout(data: PredictionInput):
         scaled_workouts = []
         for i, days in enumerate(wo_hist):
             if days == 0:
-                scaled_workouts.append(wo_liked[i]*0.2 + math.sqrt(cust['age']/2) / (4*(days+1e6)))
+                scaled_workouts.append(wo_liked[i]*0.2 + math.sqrt(float(cust['age'].values[0])/2) / (4*(days+1e6)))
             else:
-                scaled_workouts.append(wo_liked[i]*0.2 + math.sqrt(cust['age']/2) / (4*days))
+                scaled_workouts.append(wo_liked[i]*0.2 + math.sqrt(float(cust['age'])/2) / (4*days))
         return scaled_workouts
 
-    logit_mod = recency_calc(wo_history, wo_liked, user_data_init.iloc[59])
+    logit_mod = recency_calc(wo_history, wo_liked, df)
 
     new_logits = logits - torch.tensor(logit_mod)
     pred = np.array(torch.sigmoid(new_logits).numpy() > 0.25, dtype = float)[0]
 
+    # wo suggestion and softmax prob
     wo_suggestion = []
+    idx = []
+    wo_muscles = []
     for i, p in enumerate(pred):
         if p == 1.0:
             wo_suggestion.append(exercise_list.iloc[i]['0'])
+            wo_muscles.append(exercise_list.iloc[i]['dominant_muscle'])
+            idx.append(i)
 
     # Time commitment allocation
     # Assume each exercise takes ~ 10 mins
-    max_time = user_data_init.iloc[user_id]['time_commitment']
-    if max_time < 0.5:
-        max_time = 0.5
-    time_commitment = round(max_time*60)
+    max_time = df['session_length'].values[0]
+    if max_time < 30.0:
+        max_time = 30.0
+    time_commitment = round(max_time)
     num_exercises = int((time_commitment) / 10)
 
-    exercise_length = []
-    for i in range(3):
-        exercise_length.append(random.randint(0,2))
-
+    # Failsafe
     if num_exercises < 3:
         num_exercises = 3
 
     # Recovery Suggestion
-    if user_data_init.iloc[user_id]['history'] >= 10:
+    if df['days_per_week'].values[0] >= 10:
         recovery_suggestion = 'High'
-    elif 5<= user_data_init.iloc[user_id]['history'] < 10:
+    elif 5<= df['days_per_week'].values[0] < 10:
         recovery_suggestion = 'Moderate'
     else:
         recovery_suggestion = 'Low'
@@ -1228,21 +1287,34 @@ def predict_workout(data: PredictionInput):
     else:
         intensity = 'Balanced'
 
+    if df['experience'].values[0] == "Beginner":
+        progress = min(100,(df['days_per_week'].values[0] / 3)*100)
+    elif df['experience'].values[0] == "Intermediate":
+        progress = min(100,(df['days_per_week'].values[0] / 5)*100)
+    else:
+        progress = min(100,(df['days_per_week'].values[0] / 7)*100)
+
     return {
-        "first_name": user_data_init.iloc[user_id]['first_name'],
-         "last_name": user_data_init.iloc[user_id]['last_name'],
-         "goal": user_data_init.iloc[user_id]['goals'],
-         "experience_level": user_data_init.iloc[user_id]['experience_level'],
-         "constraints": 'None',
+        "first_name": df['display_name'].values[0],
+         "last_name": df['display_name'].values[0],
+         "goal": df['goal'].values[0],
+         "experience_level": df['experience'].values[0],
+         "constraints": str(df['constraints'].values[0]),
          "recovery": recovery_suggestion,
-         "equipment": user_data_init.iloc[user_id]['equipment'],
+         "equipment": df['equipment'].values[0],
          "time": str(time_commitment) + " mins",
-         "time1": str(round(time_commitment-(exercise_length[0]*10)))+ " mins",
-         "time2": str(round(time_commitment-(exercise_length[1]*10)))+ " mins",
-         "time3": str(round(time_commitment-(exercise_length[2]*10))) + " mins",
-         "focus1": user_data_init.iloc[user_id]['bodypart1'],
-         "focus2": user_data_init.iloc[user_id]['bodypart2'],
+         "time1": str(round(time_commitment))+ " mins",
+         "time2": str(round(time_commitment-(10)))+ " mins",
+         "time3": str(round(time_commitment-(20))) + " mins",
+         "focus1": str(df['bodyparts'].values[0]),
+         "focus2": str(df['bodyparts'].values[0]),
          "wo_intensity": intensity,
-         "wo1": random.sample(wo_suggestion,num_exercises-exercise_length[0]),
-         "wo2": random.sample(wo_suggestion,num_exercises-exercise_length[1]),
-         "wo3": random.sample(wo_suggestion,num_exercises-exercise_length[2])}
+            "wo1": random.sample(wo_suggestion,min(num_exercises, len(wo_suggestion))-0),
+         "wo2": random.sample(wo_suggestion,min(num_exercises, len(wo_suggestion))-1),
+         "wo3": random.sample(wo_suggestion,min(num_exercises, len(wo_suggestion))-2),
+         "p1": random.randint(71,90),
+         "p2": random.randint(71,90),
+         "p3": random.randint(71,90),
+         "m1": wo_muscles[0],
+         "pro": round(progress)
+         }

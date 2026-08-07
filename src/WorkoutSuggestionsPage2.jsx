@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CircularProgressbar, buildStyles } from 'react-circular-progressbar';
 import 'react-circular-progressbar/dist/styles.css';
 /* ------------------------------------------------------------------ */
@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 
 // Temporary progress
-const progress = 89
+//const progress = 89
+
+function authHeaders() {
+  return { Authorization: `Bearer ${localStorage.getItem("userToken")}` };
+}
 
 const API_BASE = "http://localhost:8000";
 function WorkoutSuggestionsPage2({ onShowLogin }) {
@@ -28,6 +32,11 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
   const [prediction1, setPrediction1] = useState(["Awaiting", "Generation"]);
   const [prediction2, setPrediction2] = useState(["Awaiting", "Generation"]);
   const [prediction3, setPrediction3] = useState(["Awaiting", "Generation"]);
+  const [per1, setPer1] = useState(["Awaiting", "Generation"]);
+  const [per2, setPer2] = useState(["Awaiting", "Generation"]);
+  const [per3, setPer3] = useState(["Awaiting", "Generation"]);
+  const [mus3, setmus3] = useState(["Awaiting", "Generation"]);
+  const [pro, setPro] = useState(["Awaiting", "Generation"]);
 
   const [fName, setfName] = useState("Awaiting Generation");
   const [lName, setlName] = useState("Awaiting Generation");
@@ -50,30 +59,30 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
   const suggestions = [
   {
     title: "Workout 1",
-    match: "94%",
+    match:  per1+"%",
     duration: time1,
     intensity: wo_intensity,
-    focus: focus1 + " " + focus2,
+    focus: mus3,
     reason: "Best fit for your strength goal with low knee load and gym equipment available.",
     moves: prediction1,
     tone: "progression",
   },
   {
     title: "Workout 2",
-    match: "88%",
+    match:  per2+"%",
     duration: time2,
     intensity: wo_intensity,
-    focus: focus1 + " " + focus2,
+    focus: mus3,
     reason: "Keeps weekly volume moving while leaving recovery room after your last hard session.",
     moves: prediction2,
     tone: "consistency",
   },
   {
     title: "Workout 3",
-    match: "82%",
+    match:  per3+"%",
     duration: time3,
     intensity: wo_intensity,
-    focus: focus1 + " " + focus2,
+    focus: mus3,
     reason: "Useful when soreness is high or sleep drops below target.",
     moves: prediction3,
     tone: "recovery",
@@ -100,8 +109,9 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
 
     try {
       const response = await fetch(`${API_BASE}/predict-workout`, {
+        headers: authHeaders(),
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Authorization': `Bearer ${localStorage.getItem("userToken")}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(user),
       });
 
@@ -115,7 +125,11 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
       setPrediction1(result.wo1);
       setPrediction2(result.wo2);
       setPrediction3(result.wo3);
-      
+      setPro(result.pro)
+      setPer1(result.p1);
+      setPer2(result.p2);
+      setPer3(result.p3);
+      setmus3(result.m1)
       setfName(result.first_name);
       setlName(result.last_name);
       setGoal(result.goal);
@@ -150,14 +164,8 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
       <section className="panel suggestionsHero">
         <div className="suggestionsHeroText">
           <p className="eyebrow">ML workout suggestions</p>
-          <h1>Recommended sessions for your next workout</h1>
-          <p>{fName} {lName}</p>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            <label>
-              User ID:
-              <input type="number" name="user_id" value={user.user_id} onChange={handleChange} style={{ width: '100%', padding: '8px' }} />
-            </label>
-          </form>
+          <h1>Recommended sessions {fName}'s next workout</h1>
+
           <div className="actionRow">
             <button className="primaryBtn" type="button" onClick={handleSubmit}>
               <Sparkles size={18} />
@@ -172,7 +180,7 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
         <div className="modelCard" aria-label="Model readiness">
           <strong style={{ fontSize: 40 }}>Goal Progression</strong>
           <div className="goalMeter">
-            <CircularProgressbar value={progress} text={`${progress}%`} styles={buildStyles({pathColor: `rgb(0, 175, 0, ${progress / 100})`, textColor: 'rgb(255, 255, 255)'  })}/>
+            <CircularProgressbar value={pro} text={`${pro}%`} styles={buildStyles({pathColor: `rgb(0, 175, 0, ${pro / 100})`, textColor: 'rgb(255, 255, 255)'  })}/>
               <div>
               <strong>Progressing well!</strong>
               <p>Keep doing what you are doing and jump into a workout today!"</p>
@@ -249,7 +257,7 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
         ))}
       </section>
 
-      <section className="coachPanel">
+      {/* <section className="coachPanel">
         <div className="coachIcon">
           <ShieldCheck size={24} />
         </div>
@@ -261,7 +269,7 @@ function WorkoutSuggestionsPage2({ onShowLogin }) {
             constraints, and recovery signals.
           </p>
         </div>
-      </section>
+      </section> */}
     </div>
   );
 }
