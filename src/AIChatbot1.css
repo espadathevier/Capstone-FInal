@@ -133,3 +133,9 @@
   align-items: center;
   cursor: pointer;
 }
+
+.send-btn:disabled,
+.ai-chat-input-area input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}

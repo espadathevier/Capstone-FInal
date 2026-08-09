@@ -1,35 +1,54 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, X, Send } from 'lucide-react';
 import './AIChatbot1.css'; 
 
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
-function AIChatbot1() {
+function coachGreeting(user) {
+  const name = user?.display_name?.trim() || user?.email?.split('@')[0];
+  return name
+    ? `Hello ${name}! I'm your GymXP coach. I can help with all your needs to ensure the GAINS dont STALL!!!. I can update your profile or build a meal plan. How would you like to proceed?`
+    : "Hi! I'm your GymXP coach. I can help with all your needs but unless you Sign in :)";
+}
+
+function AIChatbot1({ user, onProfileUpdated, onNutritionPlanUpdated }) {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState([
-    { text: "Hi! I'm your GymXP AI coach. How can I adjust your training today?", sender: 'ai' }
+    { text: coachGreeting(user), sender: 'ai' }
   ]);
+  const [isSending, setIsSending] = useState(false);
+
+  
+  useEffect(() => {
+    setMessages((current) => (
+      current.length === 1 && current[0].sender === 'ai'
+        ? [{ ...current[0], text: coachGreeting(user) }]
+        : current
+    ));
+  }, [user]);
 
   const handleSend = async (e) => {
     e.preventDefault();
     if (!input.trim()) return;
 
-    const userText = input;
+    const userText = input.trim();
 
 
 
     setMessages((prev) => [...prev, { text: userText, sender: 'user' }]);
     setInput('');
+    setIsSending(true);
 
 
     const token = localStorage.getItem("userToken");
 
     try {
-      const response = await fetch('http://localhost:8000/chat', {
+      const response = await fetch(`${API_BASE}/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` // Sends the user token to FastAPI
+          'Authorization': `Bearer ${token}` 
         },
         body: JSON.stringify({ message: userText })
       });
@@ -38,11 +57,15 @@ function AIChatbot1() {
 
       if (response.ok) {
         setMessages((prev) => [...prev, { text: data.reply, sender: 'ai' }]);
+        if (data.effects?.profile_updated) onProfileUpdated?.();
+        if (data.effects?.nutrition_plan_updated) onNutritionPlanUpdated?.();
       } else {
         setMessages((prev) => [...prev, { text: "Please sign in to talk with your GymXP Coach!", sender: 'ai' }]);
       }
     } catch (error) {
       setMessages((prev) => [...prev, { text: "Cannot reach the Python server!", sender: 'ai' }]);
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -71,11 +94,12 @@ function AIChatbot1() {
           <form className="ai-chat-input-area" onSubmit={handleSend}>
             <input 
               type="text" 
-              placeholder="Ask about your workout..." 
+              placeholder="e.g. Make me a high-protein meal plan" 
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              disabled={isSending}
             />
-            <button type="submit" className="send-btn">
+            <button type="submit" className="send-btn" disabled={isSending} aria-label="Send message">
               <Send size={18} />
             </button>
           </form>

@@ -347,6 +347,8 @@ function App() {
   const [activeView, setActiveView] = useState(storedToken ? "home" : "login");
   const [authStatus, setAuthStatus] = useState(storedToken ? "checking" : "anonymous");
   const [user, setUser] = useState(null);
+  const [profileRefreshKey, setProfileRefreshKey] = useState(0);
+  const [nutritionRefreshKey, setNutritionRefreshKey] = useState(0);
 
   const signOut = useCallback(() => {
     localStorage.removeItem("userToken");
@@ -382,6 +384,22 @@ function App() {
     setAuthStatus("authenticated");
     setActiveView("home");
   };
+
+  const handleChatProfileUpdated = useCallback(async () => {
+    const token = localStorage.getItem("userToken");
+    if (!token) return;
+    try {
+      setUser(await fetchProfile(token));
+      setProfileRefreshKey((key) => key + 1);
+    } catch {
+      signOut();
+    }
+  }, [signOut]);
+
+  const handleChatNutritionPlanUpdated = useCallback(() => {
+    setNutritionRefreshKey((key) => key + 1);
+    setActiveView("nutrition");
+  }, []);
 
   const showProtectedView = (view) => {
     setActiveView(authStatus === "authenticated" ? view : "login");
@@ -419,12 +437,13 @@ function App() {
         <AuthPage onAuthenticated={handleAuthenticated} />
       ) : activeView === "profile" ? (
         <ProfilePage
+          key={profileRefreshKey}
           onShowLogin={showLogin}
           onAuthExpired={signOut}
           onProfileUpdated={setUser}
         />
       ) : activeView === "nutrition" ? (
-        <NutritionPage onShowLogin={showLogin} onAuthExpired={signOut} />
+        <NutritionPage key={nutritionRefreshKey} onShowLogin={showLogin} onAuthExpired={signOut} />
       ) : activeView === "workouts2" ? (
         <WorkoutSuggestionsPage2 onAuthExpired={signOut} />
       ) : (
@@ -453,7 +472,11 @@ function App() {
           </aside>
         </div>
       )}
-      <AIChatbot1 />
+      <AIChatbot1
+        user={user}
+        onProfileUpdated={handleChatProfileUpdated}
+        onNutritionPlanUpdated={handleChatNutritionPlanUpdated}
+      />
     </main>
   );
 }

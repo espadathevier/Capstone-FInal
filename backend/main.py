@@ -21,6 +21,8 @@ import joblib
 import bcrypt
 import jwt
 
+from groq import Groq
+
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -564,11 +566,25 @@ def build_entries(schedule_id: int, library_by_slot: dict, day_slots: List[str],
             ))
     return entries
 
+
+
+
+
+
+
 # --- 7. SERIALIZERS ---
 _SLOT_ORDER = {"breakfast": 0, "lunch": 1, "dinner": 2, "snack": 3}
 
+
+
+
 def serialize_meal(meal: MealDB) -> dict:
-    body = json.loads(meal.meal_json)
+    # body = json.loads(meal.meal_json)
+
+
+
+
+    body = json.loads(meal.meal_json) if meal.meal_json else {}
     return {
         "id": meal.id,
         "slot": meal.slot,
@@ -1327,83 +1343,216 @@ def predict_workout(data: PredictionInput, user: UserDB = Depends(get_current_us
 
 
 # AI Chatbox implementation using Gemini API
-base_url= "https://aistudio.google.com/api-keys"
-
-
-API_KEY = os.getenv("GEMINI_API_KEY")
-
-client = genai.Client(api_key=API_KEY)
-
 
 class ChatMessage(BaseModel):
     message: str
+
+
+def normalize_chat_profile_updates(arguments: dict) -> dict:
+    """Translate natural tool-call variants into the profile fields stored by GymXP."""
+    updates = dict(arguments)
+
+    if updates.get("primary_goal") is not None and updates.get("goal") is None:
+        updates["goal"] = updates["primary_goal"]
+    updates.pop("primary_goal", None)
+
+
+    
+    for field in ("favorite_foods", "disliked_foods"):
+        if isinstance(updates.get(field), list):
+            updates[field] = ", ".join(str(item).strip() for item in updates[field] if str(item).strip())
+    return updates
 
 
 def update_profile_info(
     user_id: int,
     db: Session,
     display_name: Optional[str] = None,
+    age: Optional[int] = None,
+    sex: Optional[str] = None,
     weight_kg: Optional[float] = None,
     height_cm: Optional[float] = None,
+    heart_rate: Optional[int] = None,
     goal: Optional[str] = None,
+    experience: Optional[str] = None,
+    equipment: Optional[str] = None,
+    session_length: Optional[int] = None,
+    days_per_week: Optional[int] = None,
+    constraints: Optional[str] = None,
     daily_calorie_target: Optional[int] = None,
-    allergies: Optional[List[str]] = None
+    allergies: Optional[List[str]] = None,
+    bodyparts: Optional[List[str]] = None,
+    constraints2: Optional[List[str]] = None,
+    diet_pattern: Optional[str] = None,
+    macro_focus: Optional[str] = None,
+    disliked_foods: Optional[str] = None,
+    favorite_foods: Optional[str] = None,
+    meals_per_day: Optional[str] = None,
+    nutrition_notes: Optional[str] = None,
+    preferred_proteins: Optional[List[str]] = None,
+    favorite_cuisines: Optional[List[str]] = None,
+    variety_preference: Optional[str] = None,
 ) -> str:
-    """Updates the user's profile details directly in the database."""
-    profile = db.query(ProfileDB).filter(ProfileDB.user_id == user_id).first()
-    if not profile:
-        profile = ProfileDB(user_id=user_id)
-        db.add(profile)
+    """Updates any editable profile or nutrition-preference field requested by the member."""
+    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if user is None:
+        return "The member profile could not be found."
+    profile = get_or_create_profile(user, db)
 
+    scalar_updates = {
+        "display_name": display_name,
+        "age": age,
+        "sex": sex,
+        "weight_kg": weight_kg,
+        "height_cm": int(height_cm) if height_cm is not None else None,
+        "heart_rate": heart_rate,
+        "goal": goal,
+        "experience": experience,
+        "equipment": equipment,
+        "session_length": session_length,
+        "days_per_week": days_per_week,
+        "constraints": constraints,
+        "daily_calorie_target": daily_calorie_target,
+        "diet_pattern": diet_pattern,
+        "macro_focus": macro_focus,
+        "disliked_foods": disliked_foods,
+        "favorite_foods": favorite_foods,
+        "meals_per_day": meals_per_day,
+        "nutrition_notes": nutrition_notes,
+        "variety_preference": variety_preference,
+    }
+    list_updates = {
+        "allergies": allergies,
+        "bodyparts": bodyparts,
+        "constraints2": constraints2,
+        "preferred_proteins": preferred_proteins,
+        "favorite_cuisines": favorite_cuisines,
+    }
     updates = []
-    if display_name is not None:
-        profile.display_name = display_name
-        updates.append(f"Name set to '{display_name}'")
-    if weight_kg is not None:
-        profile.weight_kg = weight_kg
-        updates.append(f"Weight updated to {weight_kg} kg")
-    if height_cm is not None:
-        profile.height_cm = int(height_cm)
-        updates.append(f"Height updated to {height_cm} cm")
-    if goal is not None:
-        profile.goal = goal
-        updates.append(f"Goal changed to '{goal}'")
-    if daily_calorie_target is not None:
-        profile.daily_calorie_target = daily_calorie_target
-        updates.append(f"Daily calorie target set to {daily_calorie_target} kcal")
-    if allergies is not None:
-        profile.allergies = json.dumps(allergies)
-        updates.append(f"Allergies set to {', '.join(allergies)}")
+    for field, value in scalar_updates.items():
+        if value is not None:
+            setattr(profile, field, value)
+            updates.append(field.replace("_", " "))
+    for field, value in list_updates.items():
+        if value is not None:
+            setattr(profile, field, json.dumps(value))
+            updates.append(field.replace("_", " "))
 
     if not updates:
         return "No specific profile fields were recognized to update."
 
     db.commit()
     db.refresh(profile)
-    return f"Database successfully updated: {'; '.join(updates)}."
+    return f"Updated: {', '.join(updates)}."
 
 
 def generate_new_nutrition_plan(user_id: int, db: Session, replace_existing: bool = False) -> str:
-    """Archives old schedules and creates a new 14-day schedule entry in ScheduleDB."""
+    """Dynamically generates a custom 14-day nutrition plan using Groq, respecting user profile and allergies."""
+    
+
+    profile = db.query(ProfileDB).filter(ProfileDB.user_id == user_id).first()
+    
+    user_goal = profile.goal if profile and profile.goal else "general fitness"
+    calorie_target = profile.daily_calorie_target if profile and profile.daily_calorie_target else 2200
+    
+    allergies = []
+    if profile and profile.allergies:
+        try:
+            allergies = json.loads(profile.allergies)
+        except Exception:
+            allergies = []
+            
+
+    allergy_warning = f"CRITICAL: The user is allergic to the following ingredients and they MUST NOT be included: {', '.join(allergies)}." if allergies else "The user has no known food allergies."
+
+
     if replace_existing:
         db.query(ScheduleDB).filter(
             ScheduleDB.user_id == user_id, 
             ScheduleDB.status == "active"
         ).update({"status": "archived"})
 
+
+    prompt = (
+        f"Generate a 14-day rotating meal plan for a fitness app. "
+        f"User Goal: {user_goal}. Daily Calorie Target: {calorie_target} kcal. "
+        f"{allergy_warning}\n\n"
+        f"Return ONLY valid JSON containing a list of 14 days. Each day must have a 'day_index' (0 to 13) "
+        f"and a list of 'meals' for 'breakfast', 'lunch', and 'dinner'. "
+        f"Each meal object must strictly follow this format:\n"
+        f'{{"slot": "breakfast", "name": "Meal Name", "calories": 400, "protein": 30, "carbs": 40, "fat": 15, '
+        f'"description": "Short description", "ingredients": [{{"name": "Ingredient 1", "amount": "100 g"}}]}}'
+    )
+
+    try:
+        completion = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": "You are a professional sports nutritionist. Output strict JSON only."},
+                {"role": "user", "content": prompt}
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.7
+        )
+        ai_response_text = completion.choices[0].message.content
+        plan_data = json.loads(ai_response_text)
+        days_list = plan_data.get("days", plan_data.get("schedule", plan_data if isinstance(plan_data, list) else []))
+    except Exception as e:
+        return f"Error generating plan via AI: {str(e)}"
+
+
     new_schedule = ScheduleDB(
         user_id=user_id,
         start_date=date.today(),
         length_days=14,
         status="active",
-        summary="Generated via GymXP Assistant Chat",
-        targets_json=json.dumps({"calories": 2200, "protein_g": 160, "carbs_g": 210, "fat_g": 70, "water_ml": 3000})
+        summary=f"Custom AI Plan for Goal: {user_goal}",
+        targets_json=json.dumps({"calories": calorie_target, "protein_g": 150, "carbs_g": 200, "fat_g": 65, "water_ml": 3000})
     )
     db.add(new_schedule)
     db.commit()
+    db.refresh(new_schedule)
 
-    action = "Replaced existing" if replace_existing else "Generated new"
-    return f"Successfully {action.lower()} 14-day nutrition plan! Tell the user to refresh or check their Nutrition tab."
+
+    if not days_list:
+        return "Error: AI generated an invalid plan format. Please try again."
+
+    for day_item in days_list:
+        day_idx = day_item.get("day_index", 0)
+        meals = day_item.get("meals", [])
+        
+        for meal_info in meals:
+
+            slot_raw = meal_info.get("slot", "breakfast").lower()
+            
+            meal_json_payload = {
+                "calories": meal_info.get("calories", 500),
+                "protein": meal_info.get("protein", 30),
+                "carbs": meal_info.get("carbs", 50),
+                "fat": meal_info.get("fat", 15),
+                "description": meal_info.get("description", ""),
+                "ingredients": meal_info.get("ingredients", [])
+            }
+
+            meal_record = MealDB(
+                name=meal_info.get("name", "Healthy Meal"),
+                meal_json=json.dumps(meal_json_payload)
+            )
+            db.add(meal_record)
+            db.commit()
+            db.refresh(meal_record)
+
+            entry = ScheduleEntryDB(
+                schedule_id=new_schedule.id,
+                meal_id=meal_record.id,
+                day_offset=day_idx,
+                slot=slot_raw,
+                status="planned"
+            )
+            db.add(entry)
+
+    db.commit()
+    return f"Successfully generated a personalized 14-day nutrition plan tailored to your profile and allergies! Refresh your page."
 
 
 def log_meal_status(user_id: int, db: Session, meal_name: str, status_value: str) -> str:
@@ -1433,6 +1582,83 @@ def log_meal_status(user_id: int, db: Session, meal_name: str, status_value: str
 
 
 
+client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+
+
+groq_tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "tool_update_profile",
+            "description": "Updates the member's editable profile and nutrition preferences. Use only fields the member explicitly asks to change; never invent health information.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "display_name": {"type": ["string", "null"]},
+                    "age": {"type": ["integer", "null"]},
+                    "sex": {"type": ["string", "null"]},
+                    "weight_kg": {"type": ["number", "null"]},
+                    "height_cm": {"type": ["number", "null"]},
+                    "heart_rate": {"type": ["integer", "null"]},
+                    "goal": {"type": ["string", "null"]},
+                    "primary_goal": {"type": ["string", "null"], "description": "Alias for goal; use this when the member changes their main fitness goal."},
+                    "experience": {"type": ["string", "null"]},
+                    "equipment": {"type": ["string", "null"]},
+                    "session_length": {"type": ["integer", "null"]},
+                    "days_per_week": {"type": ["integer", "null"]},
+                    "constraints": {"type": ["string", "null"]},
+                    "daily_calorie_target": {"type": ["integer", "null"]},
+                    "allergies": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "bodyparts": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "constraints2": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "diet_pattern": {"type": ["string", "null"]},
+                    "macro_focus": {"type": ["string", "null"]},
+                    "disliked_foods": {"type": ["string", "array", "null"], "items": {"type": "string"}},
+                    "favorite_foods": {"type": ["string", "array", "null"], "items": {"type": "string"}},
+                    "meals_per_day": {"type": ["string", "null"]},
+                    "nutrition_notes": {"type": ["string", "null"]},
+                    "preferred_proteins": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "favorite_cuisines": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "variety_preference": {"type": ["string", "null"]}
+                },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tool_generate_plan",
+            "description": "Generates or regenerates the member's two-week nutrition plan using the exact same schedule generator and data format as the Nutrition page. This replaces an active plan only when the member explicitly asks for a new or regenerated plan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "replace_existing": {"type": ["boolean", "null"]}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tool_log_meal",
+            "description": "Logs a specific meal as completed or skipped.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "meal_name": {"type": "string"},
+                    "status": {"type": "string", "enum": ["completed", "skipped"]}
+                },
+
+                "required": ["meal_name", "status"] 
+            }
+        }
+    }
+]
+
+
+
+
 @app.post("/chat")
 def chat_with_ai(
     chat_data: ChatMessage,
@@ -1440,6 +1666,9 @@ def chat_with_ai(
     db: Session = Depends(get_db)
 ):
     user_text = chat_data.message
+    effects = {"profile_updated": False, "nutrition_plan_updated": False}
+
+
 
     profile = get_or_create_profile(user, db)
     
@@ -1452,6 +1681,7 @@ def chat_with_ai(
         user_allergies = ", ".join(allergy_list) if allergy_list else "None"
     except Exception:
         user_allergies = "None"
+
 
 
     nutrition_context = "- Plan Status: No active nutrition plan yet."
@@ -1471,6 +1701,7 @@ def chat_with_ai(
     except Exception as e:
         print(f"Notice: Could not fetch nutrition data ({e})")
 
+
     coach_prompt = (
         f"You are the GymXP Coach, an energetic and supportive fitness assistant.\n"
         f"You are currently talking to: {user_name}.\n\n"
@@ -1483,33 +1714,79 @@ def chat_with_ai(
         f"Rules:\n"
         f"1. Address the user by their name ({user_name}).\n"
         f"2. Keep answers concise and motivating.\n"
-        f"3. Use `update_profile_info` if they ask to change their weight, goals, or allergies.\n"
-        f"4. Use `generate_new_nutrition_plan` if they ask to create or rebuild their diet plan.\n"
-        f"5. Use `log_meal_status` if they tell you they ate or skipped a meal."
+        f"3. Trigger the profile tool for any explicit profile or nutrition-preference change.\n"
+        f"4. If a member requests profile changes and a new plan together, call the profile tool before the plan tool.\n"
+        f"5. Trigger the plan tool only when the member explicitly asks to create or regenerate a meal plan.\n"
+        f"6. When a plan is generated, explain that it is now available on the Nutrition page."
     )
 
-    def tool_update_profile(display_name: Optional[str] = None, weight_kg: Optional[float] = None, 
-                            height_cm: Optional[float] = None, goal: Optional[str] = None, 
-                            daily_calorie_target: Optional[int] = None, allergies: Optional[List[str]] = None) -> str:
-        return update_profile_info(user.id, db, display_name, weight_kg, height_cm, goal, daily_calorie_target, allergies)
 
-    def tool_generate_plan(replace_existing: bool = False) -> str:
-        return generate_new_nutrition_plan(user.id, db, replace_existing)
-
-    def tool_log_meal(meal_name: str, status: str) -> str:
-        return log_meal_status(user.id, db, meal_name, status)
+    messages = [
+        {"role": "system", "content": coach_prompt},
+        {"role": "user", "content": user_text}
+    ]
 
     try:
-        response = client.models.generate_content(
-            model="gemini-2.0-flash",
-            contents=user_text,
-            config=types.GenerateContentConfig(
-                system_instruction=coach_prompt,
-                temperature=0.7,
-                tools=[tool_update_profile, tool_generate_plan, tool_log_meal]
-            )
+
+        response = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=messages,
+            tools=groq_tools,
+            tool_choice="auto",
+            temperature=0.7
         )
-        return {"reply": response.text}
+
+        response_message = response.choices[0].message
+        tool_calls = response_message.tool_calls
+
+
+        if tool_calls:
+
+            messages.append(response_message)
+
+            for tool_call in tool_calls:
+                function_name = tool_call.function.name
+                function_args = json.loads(tool_call.function.arguments)
+
+                if function_name == "tool_update_profile":
+                    function_result = update_profile_info(
+                        user_id=user.id,
+                        db=db,
+                        **normalize_chat_profile_updates(function_args),
+                    )
+                    effects["profile_updated"] = function_result.startswith("Updated:")
+                elif function_name == "tool_generate_plan":
+                    
+                    generate_schedule(replace=True, user=user, db=db)
+                    function_result = "A fresh two-week meal plan was generated and is ready on the Nutrition page."
+                    effects["nutrition_plan_updated"] = True
+                elif function_name == "tool_log_meal":
+                    function_result = log_meal_status(
+                        user_id=user.id,
+                        db=db,
+                        meal_name=function_args["meal_name"],
+                        status_value=function_args["status"],
+                    )
+                else:
+                    function_result = "Error: Tool not found."
+
+                
+                messages.append({
+                    "tool_call_id": tool_call.id,
+                    "role": "tool",
+                    "name": function_name,
+                    "content": str(function_result),
+                })
+
+            
+            final_response = client.chat.completions.create(
+                model="llama-3.3-70b-versatile",
+                messages=messages
+            )
+            return {"reply": final_response.choices[0].message.content, "effects": effects}
+
+        
+        return {"reply": response_message.content, "effects": effects}
 
     except Exception as e:
-        return {"reply": f"Sorry {user_name}, I ran into an issue connecting to my brain. Error: {str(e)}"}
+        return {"reply": f"Sorry {user_name}, I ran into an issue connecting to my brain. Error: {str(e)}", "effects": effects}
